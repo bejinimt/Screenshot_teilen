@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <title>Bild nach Höhe teilen und speichern</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding-top: 160px;
+    }
+    .controls {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      background: white;
+      padding: 10px 20px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      z-index: 1000;
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: flex-start;
+      overflow-x: hidden;
+      gap: 10px;
+    }
+    .controls > * {
+      flex-shrink: 1;
+      min-width: 60px;
+    }
+    .hidden {
+      display: none !important;
+    }
+    input[type="number"],
+    input[type="text"] {
+      width: 100px;
+      padding: 5px;
+      font-size: 16px;
+    }
+    button {
+      padding: 10px 15px;
+      font-size: 14px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    label {
+      white-space: nowrap;
+    }
+    img.scalable {
+      display: block;
+      margin: 10px 0;
+      max-width: 100%;
+      border: 1px solid #ccc;
+      transition: transform 0.2s ease;
+    }
+
+    #printAktenzeichen {
+      display: none;
+      font-size: 14px;
+      font-weight: bold;
+      margin-bottom: 20px;
+    }
+
+    @media print {
+      .controls {
+        display: none !important;
+      }
+      #printAktenzeichen {
+        display: block;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="printAktenzeichen"></div>
+
+  <div class="controls" id="controls">
+    <button onclick="document.getElementById('imageInput').click()">Bild auswählen</button>
+
+    <label for="heightInput">Höhe pro Abschnitt:</label>
+    <input type="number" id="heightInput" value="2000" min="1">
+    <button onclick="splitImage()">Bild teilen</button>
+    <button onclick="downloadAllImages()">Alle Bilder speichern</button>
+
+    <label for="scaleInput">Zielgröße (px):</label>
+    <input type="number" id="scaleInput" value="800" min="1">
+    <button onclick="scaleAllImages('width')">Horizontal skalieren</button>
+    <button onclick="scaleAllImages('height')">Vertikal skalieren</button>
+    <button onclick="resetAllImages()">Alle zurücksetzen</button>
+
+    <label for="aktenzeichenInput">Aktenzeichen:</label>
+    <input type="text" id="aktenzeichenInput" placeholder="z. B. AZ-12345">
+  </div>
+
+  <input type="file" id="imageInput" accept="image/*" style="display:none;">
+  <canvas id="canvas" style="display:none;"></canvas>
+  <div id="output"></div>
+
+  <script>
+    let imageParts = [];
+    let originalImage = null;
+
+    document.getElementById('imageInput').addEventListener('change', function(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const img = new Image();
+        img.src = e.target.result;
+        img.onload = () => {
+          originalImage = img;
+          const output = document.getElementById('output');
+          output.innerHTML = '';
+          output.appendChild(img);
+        };
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function splitImage() {
+      if (!originalImage) return;
+
+      const sectionHeight = parseInt(document.getElementById('heightInput').value) || 2000;
+      imageParts = [];
+
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+      canvas.width = originalImage.width;
+      canvas.height = originalImage.height;
+      ctx.drawImage(originalImage, 0, 0);
+
+      const numSections = Math.ceil(originalImage.height / sectionHeight);
+      const output = document.getElementById('output');
+      output.innerHTML = '';
+
+      for (let i = 0; i < numSections; i++) {
+        const sectionCanvas = document.createElement('canvas');
+        sectionCanvas.width = originalImage.width;
+        sectionCanvas.height = sectionHeight;
+        const sectionCtx = sectionCanvas.getContext('2d');
+        sectionCtx.drawImage(
+          canvas,
+          0, i * sectionHeight, originalImage.width, sectionHeight,
+          0, 0, originalImage.width, sectionHeight
+        );
+
+        const dataURL = sectionCanvas.toDataURL('image/png');
+        imageParts.push(dataURL);
+
+        const imgTag = document.createElement('img');
+        imgTag.src = dataURL;
+        imgTag.classList.add('scalable');
+        imgTag.dataset.scale = "1";
+
+        imgTag.addEventListener('wheel', function(event) {
+          if (event.ctrlKey && event.altKey) {
+            event.preventDefault();
+            let scale = parseFloat(imgTag.dataset.scale);
+            scale += event.deltaY < 0 ? 0.1 : -0.1;
+            scale = Math.max(0.1, Math.min(scale, 5));
+            imgTag.dataset.scale = scale.toFixed(2);
+            imgTag.style.transform = `scale(${scale})`;
+          }
+        });
+
+        imgTag.addEventListener('dblclick', function() {
+          imgTag.dataset.scale = "1";
+          imgTag.style.transform = "scale(1)";
+          imgTag.style.width = "";
+          imgTag.style.height = "";
+        });
+
+        output.appendChild(imgTag);
+      }
+    }
+
+    function downloadAllImages() {
+      imageParts.forEach((dataURL, index) => {
+        const number = index + 1;
+        const padded = number < 10 ? '0' + number : number;
+        const link = document.createElement('a');
+        link.href = dataURL;
+        link.download = `bild-abschnitt-${padded}.png`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      });
+    }
+
+    function scaleAllImages(mode) {
+      const value = parseInt(document.getElementById('scaleInput').value);
+      if (!value || value <= 0) return;
+
+      const images = document.querySelectorAll('img.scalable');
+      images.forEach(img => {
+        if (mode === 'width') {
+          img.style.width = value + 'px';
+          img.style.height = 'auto';
+        } else if (mode === 'height') {
+          img.style.height = value + 'px';
+          img.style.width = 'auto';
+        }
+        img.style.transform = 'scale(1)';
+        img.dataset.scale = "1";
+      });
+    }
+
+    function resetAllImages() {
+      const images = document.querySelectorAll('img.scalable');
+      images.forEach(img => {
+        img.style.width = '';
+        img.style.height = '';
+        img.style.transform = 'scale(1)';
+        img.dataset.scale = "1";
+      });
+    }
+
+    document.addEventListener('keydown', function(event) {
+      if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'u') {
+        document.getElementById('controls').classList.toggle('hidden');
+      }
+    });
+
+    window.addEventListener('beforeprint', () => {
+      const aktenzeichen = document.getElementById('aktenzeichenInput').value;
+      document.getElementById('printAktenzeichen').textContent = 'Aktenzeichen: ' + aktenzeichen;
+    });
+  </script>
+
+</body>
+</html>
